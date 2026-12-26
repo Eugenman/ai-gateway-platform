@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from typing import Literal
 
 import asyncio
+import httpx
 
 app = FastAPI(
     title="AI Gateway & RAG Platform",
@@ -25,6 +26,22 @@ class ChatResponse(BaseModel):
     id: str
     content: str
 
+def mock_provider(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "Привет из mock-провайдера",
+                    }
+                }
+            ]
+        },
+    )
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health_check() -> HealthResponse:
     return HealthResponse(status="ok", service="ai-gateway")
@@ -34,9 +51,17 @@ async def fake_completion(req: ChatRequest) -> ChatResponse:
     await asyncio.sleep(0.05)
     return ChatResponse(id="stub-1", content=req.messages[-1].content)
 
+async def call_llm(req: ChatRequest) -> ChatResponse:
+    transport = httpx.MockTransport(mock_provider)
+    async with httpx.AsyncClient(transport=transport, base_url="https://mock.llm") as client:
+        response = await client.post("/v1/chat/completions", json=req.model_dump())
+        response.raise_for_status()
+        data = response.json()
+    return ChatResponse(id="mock-1", content=data["choices"][0]["message"]["content"])
+
 @app.post("/v1/chat/completions", response_model=ChatResponse)
 async def chat_completions(req: ChatRequest) -> ChatResponse:
-    return await fake_completion(req)
+    return await call_llm(req)
 
 if __name__ == "__main__":
     req = ChatRequest(messages=[
