@@ -1,9 +1,11 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 from typing import Literal
+from fastapi.responses import StreamingResponse
 
 import asyncio
 import httpx
+import json
 
 app = FastAPI(
     title="AI Gateway & RAG Platform",
@@ -21,6 +23,7 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage]
     model: str | None = None
+    stream: bool = False
 
 class ChatResponse(BaseModel):
     id: str
@@ -60,8 +63,16 @@ async def call_llm(req: ChatRequest) -> ChatResponse:
     return ChatResponse(id="mock-1", content=data["choices"][0]["message"]["content"])
 
 @app.post("/v1/chat/completions", response_model=ChatResponse)
-async def chat_completions(req: ChatRequest) -> ChatResponse:
+async def chat_completions(req: ChatRequest) -> ChatResponse | StreamingResponse:
+    if req.stream:
+        return StreamingResponse(stream_chat(req), media_type="text/event-stream")
     return await call_llm(req)
+
+async def stream_chat(req: ChatRequest):
+    for chunk in ["Привет", " из ", "mock-провайдера"]:
+        yield f"data: {json.dumps({'choices': [{'delta': {'content': chunk}}]}, ensure_ascii=False)}\n\n"
+        await asyncio.sleep(0.1)
+    yield "data: [DONE]\n\n"
 
 if __name__ == "__main__":
     req = ChatRequest(messages=[
@@ -77,3 +88,11 @@ if __name__ == "__main__":
     response = client.post("/v1/chat/completions", json=req.model_dump())
     print(response.status_code)
     print(response.json())
+
+    stream_response = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "Привет"}], "stream": True},
+    )
+    print(stream_response.status_code)
+    print(stream_response.headers["content-type"])
+    print(stream_response.text)
